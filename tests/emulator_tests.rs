@@ -2332,3 +2332,41 @@ fn crc_supporte_crc32_modbus_et_additionneur() {
     bus.write_u32(cs + 0x00, 0x11, &mut periph, &mut nvic);
     assert_eq!(bus.read_u32(cs + 0x1C, &mut periph, &nvic), 477);
 }
+
+#[test]
+fn un_etat_restaure_donne_la_meme_console_quelle_que_soit_la_machine() {
+    // Une boucle sur place en PRAM, rien d'autre : seuls le compteur du coeur
+    // et les peripheriques avancent.
+    let mut vive = Machine::new();
+    vive.bus.pram.data[0x100..0x102].copy_from_slice(&0xE7FEu16.to_le_bytes()); // b .
+    vive.cpu.regs.pc = 0x100;
+    vive.cpu.regs.primask = 1;
+    for _ in 0..100 {
+        vive.step();
+    }
+    let etat = vive.instantane();
+
+    // La meme console restauree dans une machine neuve, et dans celle qui
+    // tournait, apres quelques pas de plus.
+    let mut neuve = Machine::new();
+    neuve.restaurer(&etat);
+    for _ in 0..77 {
+        vive.step();
+    }
+    vive.restaurer(&etat);
+
+    // Les peripheriques doivent voir passer le meme temps dans les deux
+    // machines, a chaque pas : sur quelques centaines de cycles, un ecart de
+    // cadence finit forcement par faire tomber leur entretien a des pas
+    // differents.
+    let peripheriques = |m: &Machine| serde_json::to_string(&m.instantane().periph).unwrap();
+    for pas in 0..1_000 {
+        vive.step();
+        neuve.step();
+        assert_eq!(vive.cpu.cycles, neuve.cpu.cycles);
+        assert!(
+            peripheriques(&vive) == peripheriques(&neuve),
+            "the peripherals diverge {pas} steps after the restore"
+        );
+    }
+}
